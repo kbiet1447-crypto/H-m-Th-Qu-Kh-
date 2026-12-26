@@ -1,0 +1,365 @@
+name: Build Hop Thu
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Tao du an Android
+        run: |
+          J=app/src/main/java/com/example/hopthu
+          R=app/src/main/res/drawable
+          mkdir -p $J $R
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+              namespace 'com.example.hopthu'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.example.hopthu'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          # Icon: nen mau + hinh
+          icon() {
+          cat > $R/$1.xml <<EOF
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+              <path android:fillColor="$2" android:pathData="M24,0a24,24 0,1 0,0.1 0z"/>
+              <path android:fillColor="$3" android:pathData="$4"/>
+          </vector>
+          EOF
+          }
+          icon ic_thuong "#3F51B5" "#FFFFFF" "M10,15h28v18h-28z M10,15l14,11l14,-11z"
+          icon ic_tet "#C62828" "#FFD54F" "M24,9a7,7 0,1 0,0.1 0z M35,17a7,7 0,1 0,0.1 0z M31,29a7,7 0,1 0,0.1 0z M17,29a7,7 0,1 0,0.1 0z M13,17a7,7 0,1 0,0.1 0z"
+          icon ic_noel "#B71C1C" "#66BB6A" "M24,7l10,13h-5l9,11h-11v9h-6v-9h-11l9,-11h-5z"
+          icon ic_trungthu "#1A237E" "#FFE082" "M24,10a14,14 0,1 0,0.1 0z"
+          cat > $R/ic_nho.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFF" android:pathData="M3,6h18l-9,7z M3,9l9,7l9,-7v10h-18z"/>
+          </vector>
+          EOF
+
+          alias() {
+          cat <<EOF
+          <activity-alias android:name=".$1" android:targetActivity=".MainActivity" android:exported="true"
+              android:enabled="$3" android:icon="@drawable/$2" android:label="Hòm Thư Quá Khứ">
+              <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+              </intent-filter>
+          </activity-alias>
+          EOF
+          }
+          {
+          cat <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+          <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+          <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+          <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
+          <application android:label="Hòm Thư Quá Khứ" android:icon="@drawable/ic_thuong"
+              android:theme="@android:style/Theme.Material.Light.DarkActionBar">
+          <activity android:name=".MainActivity" android:exported="false"/>
+          <receiver android:name=".Nhac" android:exported="false">
+              <intent-filter>
+                  <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                  <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+              </intent-filter>
+          </receiver>
+          EOF
+          alias Thuong ic_thuong true
+          alias Tet ic_tet false
+          alias Noel ic_noel false
+          alias TrungThu ic_trungthu false
+          echo '</application></manifest>'
+          } > app/src/main/AndroidManifest.xml
+
+          cat > $J/Nhac.java <<'EOF'
+          package com.example.hopthu;
+
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.PackageManager;
+          import org.json.*;
+          import java.text.SimpleDateFormat;
+          import java.time.LocalDate;
+          import java.time.temporal.ChronoUnit;
+          import java.util.*;
+
+          public class Nhac extends BroadcastReceiver {
+              @Override
+              public void onReceive(Context c, Intent i) {
+                  capNhat(c);
+                  doiIcon(c);
+              }
+
+              static JSONArray doc(Context c) {
+                  try {
+                      return new JSONArray(c.getSharedPreferences("thu", 0).getString("ds", "[]"));
+                  } catch (JSONException e) {
+                      return new JSONArray();
+                  }
+              }
+
+              static void luu(Context c, JSONArray a) {
+                  c.getSharedPreferences("thu", 0).edit().putString("ds", a.toString()).apply();
+              }
+
+              static String ngay(long t) {
+                  return new SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.US).format(new Date(t));
+              }
+
+              static void datGio(Context c, long t, int ma) {
+                  AlarmManager am = c.getSystemService(AlarmManager.class);
+                  PendingIntent p = PendingIntent.getBroadcast(c, ma, new Intent(c, Nhac.class),
+                          PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                  try {
+                      am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, p);
+                  } catch (SecurityException e) {
+                      am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, p);
+                  }
+              }
+
+              static Notification.Builder thongBao(Context c, String kenh, String tieuDe, String noiDung) {
+                  PendingIntent mo = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class),
+                          PendingIntent.FLAG_IMMUTABLE);
+                  return new Notification.Builder(c, kenh)
+                          .setSmallIcon(R.drawable.ic_nho)
+                          .setContentTitle(tieuDe)
+                          .setContentText(noiDung)
+                          .setVisibility(Notification.VISIBILITY_PUBLIC)
+                          .setContentIntent(mo);
+              }
+
+              static void capNhat(Context c) {
+                  NotificationManager nm = c.getSystemService(NotificationManager.class);
+                  NotificationChannel cho = new NotificationChannel("cho", "Thư đang chờ",
+                          NotificationManager.IMPORTANCE_DEFAULT);
+                  cho.setSound(null, null);
+                  nm.createNotificationChannel(cho);
+                  nm.createNotificationChannel(new NotificationChannel("mo", "Thư đã đến",
+                          NotificationManager.IMPORTANCE_HIGH));
+
+                  JSONArray a = doc(c);
+                  long bayGio = System.currentTimeMillis();
+                  long ganNhat = Long.MAX_VALUE;
+                  int dangKhoa = 0;
+                  for (int k = 0; k < a.length(); k++) {
+                      JSONObject t = a.optJSONObject(k);
+                      long luc = t.optLong("t");
+                      int ma = t.optInt("id");
+                      if (luc > bayGio) {
+                          dangKhoa++;
+                          ganNhat = Math.min(ganNhat, luc);
+                          datGio(c, luc, ma);
+                      } else if (!t.optBoolean("bao")) {
+                          nm.notify(ma, thongBao(c, "mo", "Thư từ quá khứ đã đến",
+                                  "Chạm để đọc").setAutoCancel(true).build());
+                          try { t.put("bao", true); } catch (JSONException e) { }
+                      }
+                  }
+                  luu(c, a);
+                  if (dangKhoa == 0) {
+                      nm.cancel(1);
+                  } else {
+                      nm.notify(1, thongBao(c, "cho", dangKhoa + " lá thư đang khoá",
+                              "Lá gần nhất mở lúc " + ngay(ganNhat))
+                              .setOngoing(true).setOnlyAlertOnce(true).build());
+                  }
+              }
+
+              static boolean gan(String[] ds, long truoc, long sau) {
+                  LocalDate nay = LocalDate.now();
+                  for (String s : ds) {
+                      long n = ChronoUnit.DAYS.between(LocalDate.parse(s), nay);
+                      if (n >= -truoc && n <= sau) return true;
+                  }
+                  return false;
+              }
+
+              static void doiIcon(Context c) {
+                  String[] tet = {"2027-02-06", "2028-01-26", "2029-02-13", "2030-02-02", "2031-01-23", "2032-02-11"};
+                  String[] trungThu = {"2027-09-15", "2028-10-03", "2029-09-22", "2030-09-12", "2031-10-01", "2032-09-19"};
+                  LocalDate nay = LocalDate.now();
+                  String chon = "Thuong";
+                  if (gan(tet, 7, 6)) chon = "Tet";
+                  else if (gan(trungThu, 7, 1)) chon = "TrungThu";
+                  else if (nay.getMonthValue() == 12 && nay.getDayOfMonth() >= 15) chon = "Noel";
+
+                  PackageManager pm = c.getPackageManager();
+                  String[] tatCa = {"Thuong", "Tet", "Noel", "TrungThu"};
+                  // bat icon moi truoc, roi tat cac icon khac
+                  datIcon(c, pm, chon, PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
+                  for (String ten : tatCa) {
+                      if (!ten.equals(chon)) datIcon(c, pm, ten, PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
+                  }
+
+                  Calendar mai = Calendar.getInstance();
+                  mai.add(Calendar.DAY_OF_MONTH, 1);
+                  mai.set(Calendar.HOUR_OF_DAY, 0);
+                  mai.set(Calendar.MINUTE, 5);
+                  datGio(c, mai.getTimeInMillis(), 2);
+              }
+
+              static void datIcon(Context c, PackageManager pm, String ten, int trangThai) {
+                  pm.setComponentEnabledSetting(new ComponentName(c, c.getPackageName() + "." + ten),
+                          trangThai, PackageManager.DONT_KILL_APP);
+              }
+          }
+          EOF
+
+          cat > $J/MainActivity.java <<'EOF'
+          package com.example.hopthu;
+
+          import android.app.*;
+          import android.os.*;
+          import android.view.View;
+          import android.widget.*;
+          import org.json.*;
+          import java.util.Calendar;
+
+          public class MainActivity extends Activity {
+              private LinearLayout danhSach;
+              private EditText o;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+                  }
+                  LinearLayout goc = new LinearLayout(this);
+                  goc.setOrientation(LinearLayout.VERTICAL);
+                  goc.setPadding(40, 40, 40, 40);
+                  o = new EditText(this);
+                  o.setHint("Viết cho chính bạn trong tương lai...");
+                  o.setMinLines(4);
+                  goc.addView(o);
+                  Button gui = new Button(this);
+                  gui.setText("Chọn ngày mở và khoá thư");
+                  gui.setOnClickListener(v -> chonNgay());
+                  goc.addView(gui);
+                  danhSach = new LinearLayout(this);
+                  danhSach.setOrientation(LinearLayout.VERTICAL);
+                  goc.addView(danhSach);
+                  ScrollView cuon = new ScrollView(this);
+                  cuon.addView(goc);
+                  setContentView(cuon);
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  Nhac.capNhat(this);
+                  ve();
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int ma, String[] q, int[] kq) {
+                  Nhac.capNhat(this);
+              }
+
+              @Override
+              protected void onStop() {
+                  super.onStop();
+                  Nhac.doiIcon(this);
+              }
+
+              private void chonNgay() {
+                  if (o.getText().toString().trim().isEmpty()) {
+                      Toast.makeText(this, "Bạn chưa viết gì", Toast.LENGTH_SHORT).show();
+                      return;
+                  }
+                  Calendar c = Calendar.getInstance();
+                  new DatePickerDialog(this, (v, nam, thang, ngay) ->
+                      new TimePickerDialog(this, (v2, gio, phut) -> {
+                          Calendar m = Calendar.getInstance();
+                          m.set(nam, thang, ngay, gio, phut, 0);
+                          khoa(m.getTimeInMillis());
+                      }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), true).show(),
+                      c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show();
+              }
+
+              private void khoa(long luc) {
+                  if (luc <= System.currentTimeMillis()) {
+                      Toast.makeText(this, "Hãy chọn thời điểm trong tương lai", Toast.LENGTH_SHORT).show();
+                      return;
+                  }
+                  try {
+                      JSONArray a = Nhac.doc(this);
+                      JSONObject t = new JSONObject();
+                      t.put("id", (int) (System.currentTimeMillis() / 1000));
+                      t.put("t", luc);
+                      t.put("nd", o.getText().toString().trim());
+                      a.put(t);
+                      Nhac.luu(this, a);
+                  } catch (JSONException e) {
+                      return;
+                  }
+                  o.setText("");
+                  Nhac.capNhat(this);
+                  ve();
+              }
+
+              private void ve() {
+                  danhSach.removeAllViews();
+                  JSONArray a = Nhac.doc(this);
+                  for (int k = a.length() - 1; k >= 0; k--) {
+                      final int viTri = k;
+                      JSONObject t = a.optJSONObject(k);
+                      boolean dong = t.optLong("t") > System.currentTimeMillis();
+                      TextView chu = new TextView(this);
+                      chu.setTextSize(17);
+                      chu.setPadding(0, 32, 0, 32);
+                      chu.setText(dong ? "🔒 Mở lúc " + Nhac.ngay(t.optLong("t"))
+                              : "💌 " + Nhac.ngay(t.optLong("t")) + "\n" + t.optString("nd"));
+                      chu.setOnLongClickListener((View v) -> {
+                          new AlertDialog.Builder(this)
+                              .setMessage("Xoá lá thư này?")
+                              .setPositiveButton("Xoá", (d, w) -> {
+                                  JSONArray moi = Nhac.doc(this);
+                                  getSystemService(NotificationManager.class)
+                                          .cancel(moi.optJSONObject(viTri).optInt("id"));
+                                  moi.remove(viTri);
+                                  Nhac.luu(this, moi);
+                                  Nhac.capNhat(this);
+                                  ve();
+                              })
+                              .setNegativeButton("Giữ", null)
+                              .show();
+                          return true;
+                      });
+                      danhSach.addView(chu);
+                  }
+              }
+          }
+          EOF
+
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hop-thu-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
